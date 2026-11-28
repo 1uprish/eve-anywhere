@@ -1,0 +1,25 @@
+{
+  "name": "eve-anywhere",
+  "version": "0.1.0",
+  "description": "One tool — eve(text, context?) — that lets any MCP host (opencode, Claude, ChatGPT, ...) relay requests to your Eve agent over A2A.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "eve-anywhere": "bin/mcp-server.mjs",
+    "eve-anywhere-setup": "bin/setup.mjs",
+    "eve-anywhere-http": "bin/http_server.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "files": [
+    "bin/",
+    "README.md"
+  ],
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "a2a",
+    "ai-agent"
+  ]
+}

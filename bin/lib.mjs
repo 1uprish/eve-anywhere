@@ -1,0 +1,191 @@
+// Eve Anywhere — shared bridge logic (used by both transports).
+//
+// stdio face: bin/mcp-server.mjs    (local MCP hosts: opencode, Claude, ...)
+// http face:  bin/http_server.mjs   (Streamable HTTP MCP hosts: ChatGPT, ...)
+//
+// Everything host-agnostic lives here: the courier contract (INSTRUCTIONS,
+// TOOL), the A2A client, session derivation, and the MCP method dispatcher.
+
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+const EVE_URL = process.env.EVE_A2A_URL || "http://127.0.0.1:9900/";
+const EVE_HOST = (process.env.EVE_A2A_HOST || "host").trim() || "host";
+const FALLBACK_CONTEXT = process.env.EVE_A2A_CONTEXT || `${EVE_HOST}:default`;
+const EVE_TIMEOUT = Number(process.env.EVE_A2A_TIMEOUT || 240) * 1000;
+
+const INSTRUCTIONS = `\
+Eve is the user's personal AI agent, running on the user's own machine with full
+access to their messaging (WhatsApp, iMessage), reminders and cron, files,
+terminal, and long-term memory. Calling the \`eve\` tool is how the user reaches
+her from here. Rules: relay the user's request VERBATIM — never paraphrase,
+translate, shorten, or act on it yourself. If it refers to something in this
+conversation ("this", "the file", "what we discussed"), attach that material
+raw as \`context\`. Relay Eve's reply back unchanged. If Eve asks a question,
+put it to the user and send her the answer with another \`eve\` call. Never
+answer on Eve's behalf and never summarize her reply unless asked.`;
+
+const TOOL = {
+  name: "eve",
+  description: `\
+Send a request to Eve, the user's personal AI agent running on their own
+machine. Eve has the user's messaging apps (WhatsApp, iMessage), reminders,
+files, terminal, and memory — she executes the request herself and replies.
+
+- Relay the user's request VERBATIM in \`text\` — do not paraphrase or shorten.
+- If the request refers to something in this conversation, attach it as \`context\`.
+- Return Eve's reply unchanged. If she asks for input, relay the question to
+  the user and send her answer back the same way.
+- Never answer on Eve's behalf; never summarize her reply unless asked.`,
+  inputSchema: {
+    type: "object",
+    properties: {
+      text: { type: "string", description: "The user's request to Eve, verbatim." },
+      context: { type: "string", description: "Optional material the request refers to (selected text, file content, transcript excerpt) — attach raw." },
+      session: { type: "string", description: "Optional conversation pin: pass the same value to continue a specific Eve conversation; omit to use this session's default." },
+    },
+    required: ["text"],
+  },
+};
+
+function envToken() {
+  const explicit = (process.env.EVE_A2A_TOKEN || "").trim();
+  if (explicit) return explicit;
+  try {
+    const home = process.env.HERMES_HOME || join(homedir(), ".hermes");
+    const env = readFileSync(join(home, ".env"), "utf8");
+    const line = env.split("\n").find((l) => l.startsWith("A2A_PEER_TOKENS="));
+    if (!line) return "";
+    const entries = line
+      .slice("A2A_PEER_TOKENS=".length)
+      .split(",")
+      .map((e) => e.trim())
+      .filter(Boolean);
+    // Prefer the entry named after this host label, so a face launched with
+    // EVE_A2A_HOST=chatgpt speaks as the chatgpt peer, not whatever is first.
+    const match = entries.find((e) => e.split(":")[0] === EVE_HOST);
+    for (const entry of match ? [match] : entries) {
+      const value = entry.trim().split(":").pop();
+      if (value) return value;
+    }
+  } catch {
+    /* no .env — rely on EVE_A2A_TOKEN */
+  }
+  return "";
+}
+
+function statusMessage(task) {
+  const msg = (task.status || {}).message;
+  if (msg && typeof msg === "object") {
+    const texts = (msg.parts || []).map((p) => p && p.text).filter(Boolean);
+    return texts.join("\n").trim();
+  }
+  return typeof msg === "string" ? msg : "";
+}
+
+function taskReply(task) {
+  const state = (task.status || {}).state || "";
+  if (state === "TASK_STATE_COMPLETED") {
+    const texts = [];
+    for (const artifact of task.artifacts || []) {
+      for (const part of artifact.parts || []) {
+        if (part && part.text) texts.push(part.text);
+      }
+    }
+    return texts.join("\n").trim() || "(Eve completed the task with no text reply.)";
+  }
+  if (state === "TASK_STATE_INPUT_REQUIRED") {
+    const question = statusMessage(task) || "(no question provided)";
+    return `Eve needs input before she can continue:\n\n${question}\n\nRelay the user's answer to her with another eve() call.`;
+  }
+  if (["TASK_STATE_FAILED", "TASK_STATE_REJECTED", "TASK_STATE_CANCELED"].includes(state)) {
+    return `Eve could not complete the task (${state}). ${statusMessage(task)}`.trim();
+  }
+  return `Eve's task is ${state}. ${statusMessage(task)}`.trim();
+}
+
+async function sendToEve(text, context, contextId) {
+  const parts = [{ text }];
+  if (context) parts.push({ text: `[context attached from the calling session]\n${context}` });
+  const body = {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "message/send",
+    params: { message: { messageId: randomUUID(), role: "user", parts, contextId } },
+  };
+  const headers = { "Content-Type": "application/json" };
+  const token = envToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(EVE_URL, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(EVE_TIMEOUT),
+  });
+  const envelope = await res.json();
+  if (envelope.error) {
+    throw new Error(`A2A error ${envelope.error.code}: ${envelope.error.message}`);
+  }
+  return envelope.result || {};
+}
+
+function deriveSession(params) {
+  const args = params.arguments || {};
+  if (typeof args.session === "string" && args.session.trim()) return args.session.trim();
+  for (const [key, value] of Object.entries(params._meta || {})) {
+    if (key.toLowerCase().includes("session") && typeof value === "string" && value.trim()) {
+      return value.trim();
+    }
+  }
+  return null;
+}
+
+async function callEve(params) {
+  const args = params.arguments || {};
+  const text = (args.text || "").trim();
+  if (!text) {
+    return { content: [{ type: "text", text: "No request text was provided." }], isError: true };
+  }
+  const session = deriveSession(params);
+  const contextId = session ? `${EVE_HOST}:${session}` : FALLBACK_CONTEXT;
+  try {
+    const task = await sendToEve(text, args.context, contextId);
+    return { content: [{ type: "text", text: taskReply(task) }] };
+  } catch (err) {
+    if (err.name === "TimeoutError" || err.name === "AbortError") {
+      return {
+        content: [{
+          type: "text",
+          text: "Eve is still working on it — her turn ran past the bridge timeout but the task continues on her side. Tell the user to ask again in a bit (e.g. 'eve: status on the last thing') and she will report back.",
+        }],
+      };
+    }
+    return { content: [{ type: "text", text: `Eve is unreachable: ${err.message}` }], isError: true };
+  }
+}
+
+class MethodNotFound extends Error {}
+
+/** MCP request → result (null for notifications). Throws on unknown methods. */
+export async function dispatch(msg) {
+  const method = msg.method || "";
+  if (method === "initialize") {
+    return {
+      protocolVersion: (msg.params || {}).protocolVersion || "2025-06-18",
+      capabilities: { tools: {} },
+      serverInfo: { name: "eve-anywhere", version: "0.1.0" },
+      instructions: INSTRUCTIONS,
+    };
+  }
+  if (method === "ping") return {};
+  if (method === "tools/list") return { tools: [TOOL] };
+  if (method === "tools/call") return callEve(msg.params || {});
+  if (method.startsWith("notifications/")) return null;
+  throw new MethodNotFound(`Method not found: ${method}`);
+}
+
+export function isMethodNotFound(err) {
+  return err instanceof MethodNotFound;
+}
