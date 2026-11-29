@@ -66,6 +66,20 @@ const ensure = (name, line) => {
 ensure("A2A_ALLOW_ALL_USERS", "A2A_ALLOW_ALL_USERS=true");
 ensure("A2A_PORT", "A2A_PORT=9900");
 
+// Mark the host as a human relay so Eve treats its requests as the
+// operator's own words (private data included), not a stranger's.
+const humansIndex = lines.findIndex((l) => l.startsWith("A2A_HUMAN_PEERS="));
+if (humansIndex !== -1) {
+  const existing = lines[humansIndex].slice("A2A_HUMAN_PEERS=".length);
+  if (!existing.split(",").map((e) => e.trim()).filter(Boolean).includes(HOST)) {
+    lines[humansIndex] = `${lines[humansIndex].trimEnd()},${HOST}`;
+    console.log(`✓ added ${HOST} to A2A_HUMAN_PEERS (eve treats it as you)`);
+  }
+} else {
+  lines.push(`A2A_HUMAN_PEERS=${HOST}`);
+  console.log(`✓ created A2A_HUMAN_PEERS with ${HOST} (eve treats it as you)`);
+}
+
 writeFileSync(envPath, lines.join("\n").endsWith("\n") ? lines.join("\n") : lines.join("\n") + "\n");
 
 const pkg = "eve-anywhere"; // npx -y eve-anywhere once published; github:USER/REPO until then
