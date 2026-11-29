@@ -46,7 +46,8 @@ Cloud hosts (ChatGPT, claude.ai, Muse, Gemini, Grok) have no local config file:
 for them: exact paths, exit codes, a `--json` result, and the failure table. Any
 host with a terminal can install its own door.
 
-**Prefer to paste?** Setup prints the block for each app. opencode:
+**Prefer to paste?** [`INSTALL.md`](INSTALL.md) has the manual blocks for every
+app. opencode, for example:
 
 ```sh
 opencode mcp add eve --global \
@@ -54,8 +55,8 @@ opencode mcp add eve --global \
   -- npx -y github:1uprish/eve-anywhere
 ```
 
-Claude Desktop gets the same thing as a JSON block (below). Done — the tool
-appears as `eve`. No cloning, no paths, no Python.
+Claude Desktop takes the same thing as JSON (`mcpServers` → `eve`), also in
+`INSTALL.md`. Done — the tool appears as `eve`. No cloning, no paths, no Python.
 
 `bin/mcp-server.mjs` is the npx entry (zero deps); `mcp_server.py` is the
 same bridge in stdlib Python for host setups that prefer it.
