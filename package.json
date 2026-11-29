@@ -1,6 +1,6 @@
 {
   "name": "eve-anywhere",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "One tool — eve(text, context?) — that lets any MCP host (opencode, Claude, ChatGPT, ...) relay requests to your Eve agent over A2A.",
   "license": "MIT",
   "type": "module",
@@ -14,8 +14,12 @@
   },
   "files": [
     "bin/",
-    "README.md"
+    "README.md",
+    "INSTALL.md"
   ],
+  "scripts": {
+    "test": "node --test test/"
+  },
   "keywords": [
     "mcp",
     "mcp-server",

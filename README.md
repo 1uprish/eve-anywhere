@@ -18,23 +18,35 @@ you ──"/eve send this to Sarah"──► host LLM (opencode / Claude / ChatG
                      Eve's reply ──► back to the host ──► spoken to you
 ```
 
-## Install (the easy way)
+## Install
 
-Two copy-pastes total, if you can run `node` (18+). From the repo's GitHub
-slug (`github:1uprish/eve-anywhere`) — or plain `eve-anywhere` once published
-to npm:
-
-**1. once, on the machine where Eve runs:**
+**One command, both sides.** On the machine where Eve runs:
 
 ```sh
-npx -y github:1uprish/eve-anywhere setup --host opencode
+npx -y github:1uprish/eve-anywhere setup --install opencode --verify
 hermes gateway restart
 ```
 
-That generates the peer token, writes Eve's `.env`, and prints the exact
-paste block for each host app. Idempotent — safe to re-run.
+That generates the peer token, writes Eve's `.env`, **and** merges the `eve`
+entry into the host app's MCP config — then verifies Eve answers and the config
+is current (exit code `0` means done). Idempotent, safe to re-run.
 
-**2. into each host app, paste the block it printed.** opencode:
+Swap `opencode` for any supported host: `claude-desktop`, `claude-code`,
+`codex`, `cursor`, `windsurf`, `zed`, `vscode`. Restart the app once so it
+re-reads its server list — then the `eve` tool is there, in every chat.
+
+```sh
+npx -y github:1uprish/eve-anywhere setup --install claude-desktop --verify
+```
+
+Cloud hosts (ChatGPT, claude.ai, Muse, Gemini, Grok) have no local config file:
+`setup --install chatgpt` prints the HTTP-face + tunnel block instead.
+
+**Agents can do all of this themselves.** [`INSTALL.md`](INSTALL.md) is written
+for them: exact paths, exit codes, a `--json` result, and the failure table. Any
+host with a terminal can install its own door.
+
+**Prefer to paste?** Setup prints the block for each app. opencode:
 
 ```sh
 opencode mcp add eve --global \
@@ -100,49 +112,24 @@ otherwise.
 
 ## Host side
 
-The bridge (`mcp_server.py`) is stdlib-only Python — no dependencies. Give
-each host app its own `EVE_A2A_HOST` label and, optionally, its own token
-environment.
+Each host app gets its own `EVE_A2A_HOST` label and token; `setup --install`
+writes that entry for you. The full app/path/restart table lives in
+[`INSTALL.md`](INSTALL.md).
 
 ### opencode
 
-```sh
-opencode mcp add eve --global \
-  --env EVE_A2A_HOST=opencode \
-  -- python3 /path/to/eve-anywhere/mcp_server.py
-```
+`--install opencode` merges the entry into `~/.config/opencode/opencode.json`
+(following whichever shape the file already uses). The token is read from
+`~/.hermes/.env` automatically, so it lives in exactly one place. A global entry
+gives every project the tool; opencode passes its session id per call, so each
+session maps to its own Eve conversation.
 
-The token is read from `~/.hermes/.env` automatically, so it lives in exactly
-one place. With `--global`, every project gets the tool; opencode passes the
-session id per call, so each session maps to its own Eve conversation.
-
-### Claude Desktop (2 minutes, same machine)
+### Claude Desktop (same machine)
 
 Claude Desktop runs MCP servers as local processes, so it reaches
-`http://127.0.0.1:9900/` directly — no tunnel, no extra token handling.
-
-1. Add a token for the new peer in `~/.hermes/.env`:
-   `A2A_PEER_TOKENS=opencode:tok_a,claude:tok_b` → `hermes gateway restart`
-2. Claude menu bar → Settings → Developer → **Edit Config**, which opens
-   `~/Library/Application Support/Claude/claude_desktop_config.json`:
-
-```json
-{
-  "mcpServers": {
-    "eve": {
-      "command": "python3",
-      "args": ["/path/to/eve-anywhere/mcp_server.py"],
-      "env": { "EVE_A2A_HOST": "claude", "EVE_A2A_TOKEN": "tok_b" }
-    }
-  }
-}
-```
-
-3. Fully quit and restart Claude, then check the tools icon (bottom-left →
-   Connectors) for `eve`. Not showing? Logs: `tail -f ~/Library/Logs/Claude/mcp*.log`.
-
-Claude Code (CLI) equivalent: `claude mcp add eve --env EVE_A2A_HOST=claude
---env EVE_A2A_TOKEN=tok_b -- python3 /path/to/eve-anywhere/mcp_server.py`.
+`http://127.0.0.1:9900/` directly — no tunnel. After `--install claude-desktop`,
+fully quit and reopen Claude, then check Settings → Developer for the `eve`
+server. Not showing? `tail -f ~/Library/Logs/Claude/mcp*.log`.
 
 ### ChatGPT (remote — needs the HTTP face + a reachability path)
 
@@ -150,10 +137,10 @@ OpenAI connects to MCP servers **over Streamable HTTP from OpenAI's servers**,
 so a local stdio bridge is not enough. Two documented paths:
 
 1. **Remote MCP + public URL** — run the HTTP face of the bridge
-   (`npx -y eve-anywhere-http`, Streamable HTTP, same dispatcher) behind a
-   Tailscale Funnel, then register it in ChatGPT (Settings → Connectors /
-   Apps) or via the Responses API `mcp` tool with `server_url` +
-   `authorization` (the `chatgpt` peer token). Launch it with
+   (`npx -y github:1uprish/eve-anywhere-http`, Streamable HTTP, same
+   dispatcher) behind a Tailscale Funnel, then register it in ChatGPT
+   (Settings → Connectors / Apps) or via the Responses API `mcp` tool with
+   `server_url` + `authorization` (the `chatgpt` peer token). Launch it with
    `EVE_A2A_HOST=chatgpt` so it speaks as the `chatgpt` peer and keys
    conversations as `chatgpt:<session>`.
 2. **Secure MCP Tunnel (no public exposure)** — OpenAI's `tunnel-client`
@@ -165,13 +152,13 @@ so a local stdio bridge is not enough. Two documented paths:
 Both paths use `bin/http_server.mjs`: the same JSON-RPC dispatcher served
 over Streamable HTTP instead of stdio, localhost-bound by default
 (`EVE_HTTP_BIND`/`EVE_HTTP_PORT`). Tool, contract, and identity model are
-unchanged.
+unchanged. `setup --install chatgpt` prints this block with the token filled in.
 
 ### Anywhere else
 
-Any MCP client works — the wire is the same. stdio hosts (Cursor, Zed,
-Windsurf, VS Code, ...): point them at `python3 mcp_server.py` with the env
-block from above, giving each one its own `EVE_A2A_HOST` label (+ token).
+Any MCP client works — the wire is the same. If the app documents a config file,
+copy the `claude-desktop` shape (`command`/`args`/`env` spawning
+`npx -y github:1uprish/eve-anywhere`) and give it its own `EVE_A2A_HOST` label.
 HTTP-only hosts: same as the ChatGPT path. Hosts with no tool system at all:
 the fallback sketch is an OS-level watcher (select text, hotkey, relay).
 
