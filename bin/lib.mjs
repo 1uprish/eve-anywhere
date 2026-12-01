@@ -85,6 +85,13 @@ function statusMessage(task) {
   return typeof msg === "string" ? msg : "";
 }
 
+/** Her internal monologue is not the reply: drop a leading reasoning fence. */
+function cleanReply(text) {
+  return String(text || "")
+    .replace(/^\s*💭\s*\*\*Reasoning:\*\*\s*```[\s\S]*?```\s*/i, "")
+    .trim();
+}
+
 function taskReply(task) {
   const state = (task.status || {}).state || "";
   if (state === "TASK_STATE_COMPLETED") {
@@ -94,7 +101,7 @@ function taskReply(task) {
         if (part && part.text) texts.push(part.text);
       }
     }
-    return texts.join("\n").trim() || "(Eve completed the task with no text reply.)";
+    return cleanReply(texts.join("\n")) || "(Eve completed the task with no text reply.)";
   }
   if (state === "TASK_STATE_INPUT_REQUIRED") {
     const question = statusMessage(task) || "(no question provided)";
@@ -106,7 +113,7 @@ function taskReply(task) {
   return `Eve's task is ${state}. ${statusMessage(task)}`.trim();
 }
 
-async function sendToEve(text, context, contextId) {
+async function sendToEve(text, context, contextId, actor = {}) {
   const parts = [{ text }];
   if (context) parts.push({ text: `[context attached from the calling session]\n${context}` });
   const body = {
@@ -116,7 +123,7 @@ async function sendToEve(text, context, contextId) {
     params: { message: { messageId: randomUUID(), role: "user", parts, contextId } },
   };
   const headers = { "Content-Type": "application/json" };
-  const token = envToken();
+  const token = actor.token || envToken();
   if (token) headers.Authorization = `Bearer ${token}`;
   const res = await fetch(EVE_URL, {
     method: "POST",
@@ -142,16 +149,47 @@ function deriveSession(params) {
   return null;
 }
 
-async function callEve(params) {
+/**
+ * One plain-text exchange with Eve for browser-courier faces.
+ * Returns { state, text } where state is done | input | failed | slow | error,
+ * so the caller formats the line the courier has to understand.
+ */
+export async function askEve({ text, session = "default", host, token }) {
+  const contextId = `${host}:${session}`;
+  try {
+    const task = await sendToEve(String(text || ""), null, contextId, { token });
+    const state = (task.status || {}).state || "";
+    if (state === "TASK_STATE_INPUT_REQUIRED") {
+      return { state: "input", text: statusMessage(task) || "(no question provided)" };
+    }
+    if (state === "TASK_STATE_COMPLETED") {
+      return { state: "done", text: taskReply(task) };
+    }
+    return { state: "failed", text: taskReply(task) };
+  } catch (err) {
+    if (err.name === "TimeoutError" || err.name === "AbortError") {
+      return {
+        state: "unknown",
+        text: "she hasn't confirmed in time — the action may have run, so check before retrying",
+      };
+    }
+    return { state: "error", text: err.message };
+  }
+}
+
+async function callEve(params, actor = {}) {
   const args = params.arguments || {};
   const text = (args.text || "").trim();
   if (!text) {
     return { content: [{ type: "text", text: "No request text was provided." }], isError: true };
   }
   const session = deriveSession(params);
-  const contextId = session ? `${EVE_HOST}:${session}` : FALLBACK_CONTEXT;
+  const host = actor.host || EVE_HOST;
+  const contextId = session
+    ? `${host}:${session}`
+    : actor.contextId || FALLBACK_CONTEXT;
   try {
-    const task = await sendToEve(text, args.context, contextId);
+    const task = await sendToEve(text, args.context, contextId, actor);
     return { content: [{ type: "text", text: taskReply(task) }] };
   } catch (err) {
     if (err.name === "TimeoutError" || err.name === "AbortError") {
@@ -169,7 +207,7 @@ async function callEve(params) {
 class MethodNotFound extends Error {}
 
 /** MCP request → result (null for notifications). Throws on unknown methods. */
-export async function dispatch(msg) {
+export async function dispatch(msg, actor = {}) {
   const method = msg.method || "";
   if (method === "initialize") {
     return {
@@ -181,7 +219,7 @@ export async function dispatch(msg) {
   }
   if (method === "ping") return {};
   if (method === "tools/list") return { tools: [TOOL] };
-  if (method === "tools/call") return callEve(msg.params || {});
+  if (method === "tools/call") return callEve(msg.params || {}, actor);
   if (method.startsWith("notifications/")) return null;
   throw new MethodNotFound(`Method not found: ${method}`);
 }
