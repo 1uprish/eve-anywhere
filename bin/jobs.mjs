@@ -77,6 +77,7 @@ export function createLane({ ask, now = Date.now, dedupeMs = 60_000, unknownMs =
         if (out && out.state) {
           job.state = out.state;
           job.text = out.text || "";
+          if (out.taskId) job.taskId = out.taskId;
         }
       })
       .catch((err) => {

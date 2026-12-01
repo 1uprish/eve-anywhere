@@ -15,6 +15,16 @@ const EVE_URL = process.env.EVE_A2A_URL || "http://127.0.0.1:9900/";
 const EVE_HOST = (process.env.EVE_A2A_HOST || "host").trim() || "host";
 const FALLBACK_CONTEXT = process.env.EVE_A2A_CONTEXT || `${EVE_HOST}:default`;
 const EVE_TIMEOUT = Number(process.env.EVE_A2A_TIMEOUT || 240) * 1000;
+const EVE_TASK_POLL_MS = Number(process.env.EVE_TASK_POLL_MS || 1500);
+const TERMINAL_STATES = new Set([
+  "TASK_STATE_COMPLETED",
+  "TASK_STATE_FAILED",
+  "TASK_STATE_CANCELED",
+  "TASK_STATE_REJECTED",
+  "TASK_STATE_INPUT_REQUIRED",
+]);
+const isTerminal = (task) => TERMINAL_STATES.has(String(((task || {}).status || {}).state || ""));
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const INSTRUCTIONS = `\
 Eve is the user's personal AI agent, running on the user's own machine with full
@@ -113,29 +123,57 @@ function taskReply(task) {
   return `Eve's task is ${state}. ${statusMessage(task)}`.trim();
 }
 
-async function sendToEve(text, context, contextId, actor = {}) {
-  const parts = [{ text }];
-  if (context) parts.push({ text: `[context attached from the calling session]\n${context}` });
-  const body = {
-    jsonrpc: "2.0",
-    id: 1,
-    method: "message/send",
-    params: { message: { messageId: randomUUID(), role: "user", parts, contextId } },
-  };
+async function rpc(method, params, token, timeoutMs) {
   const headers = { "Content-Type": "application/json" };
-  const token = actor.token || envToken();
   if (token) headers.Authorization = `Bearer ${token}`;
   const res = await fetch(EVE_URL, {
     method: "POST",
     headers,
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(EVE_TIMEOUT),
+    body: JSON.stringify({ jsonrpc: "2.0", id: Date.now(), method, params }),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const envelope = await res.json();
   if (envelope.error) {
     throw new Error(`A2A error ${envelope.error.code}: ${envelope.error.message}`);
   }
   return envelope.result || {};
+}
+
+/** Poll a task record until it is terminal or the budget runs out. The record
+ *  is the truth, so a dropped connection loses nothing. */
+export async function pollTask(taskId, token, budgetMs = EVE_TIMEOUT) {
+  const deadline = Date.now() + budgetMs;
+  let task = null;
+  while (taskId && Date.now() < deadline) {
+    await sleep(EVE_TASK_POLL_MS);
+    try {
+      const next = await rpc("tasks/get", { id: taskId }, token, 15_000);
+      if (next && next.id) task = next;
+      if (isTerminal(task)) return task;
+    } catch {
+      // transient: keep polling until the budget is spent
+    }
+  }
+  return task;
+}
+
+async function sendToEve(text, context, contextId, actor = {}) {
+  const parts = [{ text }];
+  if (context) parts.push({ text: `[context attached from the calling session]\n${context}` });
+  const token = actor.token || envToken();
+  // Non-blocking: we get the task id at once and poll its record. A turn that
+  // outlives one HTTP request still leaves a receipt we can read later.
+  const task = await rpc(
+    "message/send",
+    {
+      message: { messageId: randomUUID(), role: "user", parts, contextId },
+      configuration: { blocking: false },
+    },
+    token,
+    EVE_TIMEOUT,
+  );
+  if (!task || isTerminal(task)) return task;
+  return (await pollTask(task.id, token, EVE_TIMEOUT)) || task;
 }
 
 function deriveSession(params) {
@@ -154,18 +192,32 @@ function deriveSession(params) {
  * Returns { state, text } where state is done | input | failed | slow | error,
  * so the caller formats the line the courier has to understand.
  */
+/** Map an A2A task record to our four outcomes. One place, so the job lane,
+ *  the polling face and the heal path can never disagree. */
+export function taskOutcome(task) {
+  const state = (task.status || {}).state || "";
+  const taskId = task.id;
+  if (!state || state === "TASK_STATE_WORKING" || state === "TASK_STATE_SUBMITTED") {
+    return {
+      state: "unknown",
+      text: "she hasn't confirmed in time — the action may have run, so check before retrying",
+      taskId,
+    };
+  }
+  if (state === "TASK_STATE_INPUT_REQUIRED") {
+    return { state: "input", text: statusMessage(task) || "(no question provided)", taskId };
+  }
+  if (state === "TASK_STATE_COMPLETED") {
+    return { state: "done", text: taskReply(task), taskId };
+  }
+  return { state: "failed", text: taskReply(task), taskId };
+}
+
 export async function askEve({ text, session = "default", host, token }) {
   const contextId = `${host}:${session}`;
   try {
     const task = await sendToEve(String(text || ""), null, contextId, { token });
-    const state = (task.status || {}).state || "";
-    if (state === "TASK_STATE_INPUT_REQUIRED") {
-      return { state: "input", text: statusMessage(task) || "(no question provided)" };
-    }
-    if (state === "TASK_STATE_COMPLETED") {
-      return { state: "done", text: taskReply(task) };
-    }
-    return { state: "failed", text: taskReply(task) };
+    return taskOutcome(task);
   } catch (err) {
     if (err.name === "TimeoutError" || err.name === "AbortError") {
       return {

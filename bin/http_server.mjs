@@ -20,7 +20,7 @@ import http from "node:http";
 import { createHash, timingSafeEqual } from "node:crypto";
 import process from "node:process";
 
-const { dispatch, isMethodNotFound, askEve } = await import("./lib.mjs");
+const { dispatch, isMethodNotFound, askEve, pollTask, taskOutcome } = await import("./lib.mjs");
 const { createLane } = await import("./jobs.mjs");
 
 function keyMatches(presented, expected) {
@@ -188,6 +188,22 @@ const server = http.createServer(async (req, res) => {
       const lane = laneFor(key);
       const job = lane.job(rid);
       if (!job) return reply(res, 404, { error: "unknown job" });
+      // An "unknown" has a task id behind it. The record outlives the turn, so
+      // the next check can still turn it into the real answer.
+      if (job.state === "unknown" && job.taskId) {
+        try {
+          const late = await pollTask(job.taskId, process.env.EVE_WEB_A2A_TOKEN || "", 15_000);
+          if (late && late.id) {
+            const healed = taskOutcome(late);
+            if (healed.state !== "unknown") {
+              job.state = healed.state;
+              job.text = healed.text;
+            }
+          }
+        } catch {
+          // still unknown; the next poll may heal it
+        }
+      }
       const body = formatEve(job, lane);
       res.statusCode = 200;
       res.setHeader("Content-Type", "text/plain; charset=utf-8");
