@@ -22,6 +22,7 @@ import process from "node:process";
 
 const { dispatch, isMethodNotFound, askEve, pollTask, taskOutcome } = await import("./lib.mjs");
 const { createLane } = await import("./jobs.mjs");
+const { extractKey } = await import("./auth.mjs");
 
 function keyMatches(presented, expected) {
   if (!expected) return false;
@@ -114,6 +115,14 @@ const server = http.createServer(async (req, res) => {
   if (req.method === "POST") {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
+    const presented = extractKey({
+      url: String(req.url || ""),
+      authorization: String(req.headers.authorization || ""),
+      query: Object.fromEntries(new URL(String(req.url || "/"), "http://local").searchParams),
+    });
+    if (!keyMatches(presented, process.env.EVE_WEB_TOKEN || "")) {
+      return reply(res, 401, { error: "unauthorized" });
+    }
     let msg;
     try {
       msg = JSON.parse(Buffer.concat(chunks).toString("utf8"));
