@@ -20,6 +20,8 @@ import http from "node:http";
 import { createHash, timingSafeEqual } from "node:crypto";
 import process from "node:process";
 
+import { resolvePc } from "./store.mjs";
+
 const { dispatch, isMethodNotFound, askEve, pollTask, taskOutcome } = await import("./lib.mjs");
 const { createLane } = await import("./jobs.mjs");
 const { extractKey } = await import("./auth.mjs");
@@ -29,6 +31,12 @@ function keyMatches(presented, expected) {
   const a = createHash("sha256").update(String(presented || "")).digest();
   const b = createHash("sha256").update(expected).digest();
   return timingSafeEqual(a, b);
+}
+
+/** Minted doors come from the account store; the env token stays as the
+ *  migration path until every existing connection has been rotated. */
+function authorizedKey(key) {
+  return Boolean(resolvePc(key)) || keyMatches(key, process.env.EVE_WEB_TOKEN || "");
 }
 
 // One lane per chat (per link). A conversation is a single history, so exactly
@@ -120,7 +128,7 @@ const server = http.createServer(async (req, res) => {
       authorization: String(req.headers.authorization || ""),
       query: Object.fromEntries(new URL(String(req.url || "/"), "http://local").searchParams),
     });
-    if (!keyMatches(presented, process.env.EVE_WEB_TOKEN || "")) {
+    if (!authorizedKey(presented)) {
       return reply(res, 401, { error: "unauthorized" });
     }
     let msg;
@@ -160,7 +168,7 @@ const server = http.createServer(async (req, res) => {
     const ask = String(req.url || "").match(/^\/x\/([^/]+)\/ask(?:\?(.*))?$/);
     if (req.method === "GET" && ask) {
       const [, key, qs] = ask;
-      if (!keyMatches(key, process.env.EVE_WEB_TOKEN || "")) {
+      if (!authorizedKey(key)) {
         return reply(res, 401, { error: "unauthorized" });
       }
       const question = (new URLSearchParams(qs || "").get("q") || "").trim();
@@ -190,7 +198,7 @@ const server = http.createServer(async (req, res) => {
     const result = String(req.url || "").match(/^\/x\/([^/]+)\/result\?rid=([a-z0-9]+)$/);
     if (req.method === "GET" && result) {
       const [, key, rid] = result;
-      if (!keyMatches(key, process.env.EVE_WEB_TOKEN || "")) {
+      if (!authorizedKey(key)) {
         return reply(res, 401, { error: "unauthorized" });
       }
       rpcMethod = "web/result";
@@ -224,7 +232,7 @@ const server = http.createServer(async (req, res) => {
     const hello = String(req.url || "").match(/^\/x\/([^/]+)\/(hello|bye)$/);
     if (req.method === "GET" && hello) {
       const [, key, verb] = hello;
-      if (!keyMatches(key, process.env.EVE_WEB_TOKEN || "")) {
+      if (!authorizedKey(key)) {
         return reply(res, 401, { error: "unauthorized" });
       }
       rpcMethod = `web/${verb}`;
