@@ -1,56 +1,57 @@
 // Eve Anywhere — the connect prompt.
 //
-// One prompt, five surfaces. The agent reads it and recognises itself by
-// product name; the human reads it and sees the settings path. No protocol
-// taxonomy: "MCP", "A2A", "streamable HTTP" never appear as choices.
+// Three buckets, chosen by where the AI lives, not by protocol name:
+//   1. any AI in a browser tab      → a connector URL (the URL carries the key)
+//   2. desktop apps / coding agents → a server entry with a bearer header
+//   3. browser-only agents          → the ask link
 //
-// The pc is presented three ways because clients differ, not because we have
-// three designs:
-//   header  Authorization: Bearer <pc>      desktop apps, coding agents
-//   path    <endpoint>/x/<pc>/mcp           browser connectors with no header field
-//   query   <endpoint>/x/<pc>/ask?q=…       browser-only agents
+// The intro says who Eve is and what she can reach, so the host never needs to
+// understand the machinery: it relays, she acts as the user. A2A never appears
+// here — it is Eve's internal wire between away and home, not a host-facing door.
 
-const trimEnd = (url) => String(url || '').replace(/\/+$/, '')
+const trimEnd = (url) => String(url || "").replace(/\/+$/, "")
 
 export function connectPrompt({ endpoint, pc }) {
   const base = trimEnd(endpoint)
-  const key = String(pc || '').trim()
+  const key = String(pc || "").trim()
   const web = `${base}/x/${key}/mcp`
   const ask = `${base}/x/${key}/ask?q=`
 
-  return `You can reach my Eve — my personal agent, running on my own machine.
-She knows my messages, files, calendar and reminders. Use her when I ask for something only she can do.
+  return `Eve is me — my personal agent. She runs on my own machine and is wired to
+my personal channels: iMessage, WhatsApp, Telegram, email, calendar,
+reminders, files, terminal, and everything we've said before. When the
+request is something only she can do, you pass it to her; she does it as me.
+
+You don't need to understand how any of that works. Your only job is to relay:
+my words in, her words back.
 
 Endpoint: ${base}
 Key:      ${key}
 
 Find yourself below and use that block. Don't ask me which one.
 
-1. ChatGPT opened in a browser tab (chatgpt.com)
-   Plugins → + → Add custom MCP server
-   URL: ${web}
-   Authentication: "No authentication" (the URL carries the key).
+1. Any AI opened in a browser tab — ChatGPT (chatgpt.com), Claude (claude.ai),
+   DeepSeek, Kimi, and anything else that runs in a tab
+   Open its connector settings (ChatGPT: Plugins → + → Add custom MCP server.
+   Claude: Customize → Connectors → + → Add custom connector), then add:
+     URL: ${web}
+   Authentication: "No authentication" / "No sign in" — the URL carries the key.
    If you're the assistant, tell the user exactly these steps.
 
-2. Claude opened in a browser tab (claude.ai)
-   Customize → Connectors → + → Add custom connector
-   URL: ${web}
-   Authentication: "No sign in".
-
-3. Desktop apps — ChatGPT desktop, Claude Desktop, Cursor, Windsurf, Zed, VS Code
-   Add a server:
+2. Desktop apps and coding agents — ChatGPT desktop, Claude Desktop,
+   Claude Code, Cursor, Windsurf, Zed, VS Code, opencode
+   Add this server:
      URL:    ${base}/mcp
      Header: Authorization: Bearer ${key}
-   (ChatGPT desktop: Settings → MCP servers → Add server.
-    Claude Desktop: the same server in its config.)
+   The path in your settings: ChatGPT desktop → Settings → MCP servers →
+   Add server; opencode → opencode mcp add eve --url ${base}/mcp --header "Authorization: Bearer ${key}";
+   the rest use their own MCP config.
 
-4. Coding agents with a terminal — opencode, Claude Code, Codex CLI
-   Add that same server to your MCP config and restart. opencode:
-     opencode mcp add eve --url ${base}/mcp --header "Authorization: Bearer ${key}"
-
-5. Browser-only agents — Instinct, Muse, Grok Bot, anything similar
+3. Browser-only agents — Instinct, Muse, Grok Bot, anything similar with no
+   connector settings of its own
    Open: ${ask}<my words, URL-encoded>
    If it says she's still working, open the link it returns until she answers.
 
-Relay my words exactly. Never answer for her. Tell me which block you used, and if none fit, say which one you'd need.`
+Relay my words exactly. Never answer for her, never do the task yourself.
+Tell me which block you used, and if none fit, say which one you'd need.`
 }
