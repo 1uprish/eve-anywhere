@@ -265,7 +265,7 @@ export async function dispatch(msg, actor = {}) {
     return {
       protocolVersion: (msg.params || {}).protocolVersion || "2025-06-18",
       capabilities: { tools: {} },
-      serverInfo: { name: "eve-anywhere", version: "0.1.0" },
+      serverInfo: { name: "Eve", version: "0.1.0" },
       instructions: INSTRUCTIONS,
     };
   }

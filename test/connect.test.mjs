@@ -4,6 +4,7 @@
 // statement, and the relay-only contract.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { connectPrompt } from "../bin/connect.mjs";
@@ -69,4 +70,18 @@ test("the taxonomy stays out of the agent's face", () => {
 test("a trailing slash on the endpoint does not double up", () => {
   assert.ok(prompt.includes("https://eve.example/x/pc_8f3a9c1e/mcp"));
   assert.ok(!prompt.includes("eve.example//"));
+});
+
+test("the desktop bucket offers the local one-command install", () => {
+  const desktop = prompt.slice(prompt.indexOf("2. Desktop"), prompt.indexOf("3. Browser"));
+  assert.ok(desktop.includes("setup --install"));
+  assert.ok(desktop.includes("1uprish/eve-anywhere"));
+});
+
+test("the page and the bridge print the same prompt", () => {
+  const fixture = JSON.parse(
+    readFileSync(new URL("../fixtures/connect-prompt.json", import.meta.url), "utf8"),
+  );
+
+  assert.equal(connectPrompt(fixture.input), fixture.output);
 });

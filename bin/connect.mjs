@@ -33,14 +33,19 @@ Find yourself below and use that block. Don't ask me which one.
 1. Any AI opened in a browser tab — ChatGPT (chatgpt.com), Claude (claude.ai),
    DeepSeek, Kimi, and anything else that runs in a tab
    Open its connector settings (ChatGPT: Plugins → + → Add custom MCP server.
-   Claude: Customize → Connectors → + → Add custom connector), then add:
+   Claude: Customize → Connectors → + → Add custom connector). Name it Eve,
+   then add:
      URL: ${web}
    Authentication: "No authentication" / "No sign in" — the URL carries the key.
    If you're the assistant, tell the user exactly these steps.
 
 2. Desktop apps and coding agents — ChatGPT desktop, Claude Desktop,
    Claude Code, Cursor, Windsurf, Zed, VS Code, opencode
-   Add this server:
+   On the Mac Eve runs on, one command is enough — no URL, no key:
+     npx -y github:1uprish/eve-anywhere setup --install <app>
+   Use the app's id: opencode, claude-desktop, claude-code, codex, cursor,
+   windsurf, zed, vscode. It writes the \`eve\` entry and says what to restart.
+   From anywhere else, add this remote server, named Eve:
      URL:    ${base}/mcp
      Header: Authorization: Bearer ${key}
    The path in your settings: ChatGPT desktop → Settings → MCP servers →
