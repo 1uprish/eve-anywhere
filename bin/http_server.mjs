@@ -17,7 +17,7 @@
 // reach it from a cloud host.
 
 import http from "node:http";
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import process from "node:process";
 
 import { resolvePc, touchConnection } from "./store.mjs";
