@@ -20,7 +20,7 @@ import http from "node:http";
 import { createHash, timingSafeEqual } from "node:crypto";
 import process from "node:process";
 
-import { resolvePc } from "./store.mjs";
+import { resolvePc, touchConnection } from "./store.mjs";
 
 const { dispatch, isMethodNotFound, askEve, pollTask, taskOutcome } = await import("./lib.mjs");
 const { createLane } = await import("./jobs.mjs");
@@ -36,7 +36,15 @@ function keyMatches(presented, expected) {
 /** Minted doors come from the account store; the env token stays as the
  *  migration path until every existing connection has been rotated. */
 function authorizedKey(key) {
-  return Boolean(resolvePc(key)) || keyMatches(key, process.env.EVE_WEB_TOKEN || "");
+  if (resolvePc(key)) {
+    try {
+      touchConnection(key);
+    } catch {
+      // telemetry never fails a request
+    }
+    return true;
+  }
+  return keyMatches(key, process.env.EVE_WEB_TOKEN || "");
 }
 
 // One lane per chat (per link). A conversation is a single history, so exactly
