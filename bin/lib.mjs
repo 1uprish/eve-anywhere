@@ -262,10 +262,15 @@ class MethodNotFound extends Error {}
 export async function dispatch(msg, actor = {}) {
   const method = msg.method || "";
   if (method === "initialize") {
+    const publicUrl = String(actor.publicUrl || process.env.EVE_PUBLIC_URL || "").replace(/\/+$/, "");
+    const serverInfo = { name: "Eve", version: "0.1.0" };
+    if (publicUrl) {
+      serverInfo.icons = [{ src: `${publicUrl}/icon.png`, mimeType: "image/png", sizes: ["512x512"] }];
+    }
     return {
       protocolVersion: (msg.params || {}).protocolVersion || "2025-06-18",
       capabilities: { tools: {} },
-      serverInfo: { name: "Eve", version: "0.1.0" },
+      serverInfo,
       instructions: INSTRUCTIONS,
     };
   }

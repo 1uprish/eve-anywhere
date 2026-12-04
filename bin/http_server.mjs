@@ -18,6 +18,7 @@
 
 import http from "node:http";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { readFileSync } from "node:fs";
 import process from "node:process";
 
 import { resolvePc, touchConnection } from "./store.mjs";
@@ -25,6 +26,18 @@ import { resolvePc, touchConnection } from "./store.mjs";
 const { dispatch, isMethodNotFound, askEve, pollTask, taskOutcome } = await import("./lib.mjs");
 const { createLane } = await import("./jobs.mjs");
 const { extractKey } = await import("./auth.mjs");
+
+// The mark hosts show for the connector. Served before auth: an icon is not
+// a secret, and a host that cannot fetch it falls back to its domain's brand.
+const ICON_PNG = readFileSync(new URL("../assets/icon.png", import.meta.url));
+const ICON_ICO = readFileSync(new URL("../assets/icon.ico", import.meta.url));
+const ICON_ROUTES = {
+  "/icon.png": { body: ICON_PNG, type: "image/png" },
+  "/icon.ico": { body: ICON_ICO, type: "image/x-icon" },
+  "/favicon.ico": { body: ICON_ICO, type: "image/x-icon" },
+  "/favicon.png": { body: ICON_PNG, type: "image/png" },
+  "/apple-touch-icon.png": { body: ICON_PNG, type: "image/png" },
+};
 
 function keyMatches(presented, expected) {
   if (!expected) return false;
@@ -128,8 +141,18 @@ const server = http.createServer(async (req, res) => {
         ` origin="${req.headers.origin || ""}"`,
     );
   });
-  if (req.method === "POST") {
-    const chunks = [];
+
+  const pathname = new URL(String(req.url || "/"), "http://local").pathname;
+  const icon = ICON_ROUTES[pathname];
+  if (icon && (req.method === "GET" || req.method === "HEAD")) {
+    res.statusCode = 200;
+    res.setHeader("Content-Type", icon.type);
+    res.setHeader("Cache-Control", "public, max-age=86400");
+    res.setHeader("Content-Length", icon.body.length);
+    return req.method === "HEAD" ? res.end() : res.end(icon.body);
+  }
+
+  if (req.method === "POST") {    const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const presented = extractKey({
       url: String(req.url || ""),
@@ -159,7 +182,11 @@ const server = http.createServer(async (req, res) => {
       return res.end();
     }
     try {
-      const result = await dispatch(msg);
+      const host = String(req.headers.host || "");
+      const forwarded = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim();
+      const local = host.startsWith("127.0.0.1") || host.startsWith("localhost") || host.startsWith("[::1]");
+      const publicUrl = host ? `${forwarded || (local ? "http" : "https")}://${host}` : "";
+      const result = await dispatch(msg, { publicUrl });
       return reply(res, 200, { jsonrpc: "2.0", id: msg.id, result });
     } catch (err) {
       return reply(res, 200, {
